@@ -8,13 +8,6 @@ import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
-import android.webkit.CookieManager;
-import android.webkit.WebChromeClient;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
@@ -24,7 +17,15 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
-import java.io.ByteArrayInputStream;
+
+import org.mozilla.geckoview.AllowOrDeny;
+import org.mozilla.geckoview.GeckoResult;
+import org.mozilla.geckoview.GeckoRuntime;
+import org.mozilla.geckoview.GeckoRuntimeSettings;
+import org.mozilla.geckoview.GeckoSession;
+import org.mozilla.geckoview.GeckoSessionSettings;
+import org.mozilla.geckoview.GeckoView;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -37,17 +38,22 @@ public class MainActivity extends Activity {
     static class BrowserTab {
         String url;
         String title;
-        WebView webView;
+        GeckoSession session;
+        boolean canGoBack = false;
+        boolean canGoForward = false;
         final AtomicInteger blocked = new AtomicInteger(0);
 
-        BrowserTab(String url, String title, WebView webView) {
+        BrowserTab(String url, String title, GeckoSession session) {
             this.url = url;
             this.title = title;
-            this.webView = webView;
+            this.session = session;
         }
     }
 
+    private static GeckoRuntime sRuntime;
+
     private FrameLayout webViewContainer;
+    private GeckoView geckoView;
     private ScrollView homePage;
     private EditText urlBar;
     private EditText homeSearchBar;
@@ -75,19 +81,27 @@ public class MainActivity extends Activity {
         txtTabCount = findViewById(R.id.txtTabCount);
         imgShield = findViewById(R.id.imgShield);
 
+        // Pasang GeckoView di dalam container
+        geckoView = new GeckoView(this);
+        webViewContainer.addView(geckoView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        if (sRuntime == null) {
+            GeckoRuntimeSettings settings = new GeckoRuntimeSettings.Builder()
+                    .javaScriptEnabled(true)
+                    .consoleOutput(false)
+                    .build();
+            sRuntime = GeckoRuntime.create(this, settings);
+        }
+
         FrameLayout btnShield = findViewById(R.id.btnShield);
         ImageButton btnMenu = findViewById(R.id.btnMenu);
         ImageButton btnHome = findViewById(R.id.btnHome);
         ImageButton btnNewTab = findViewById(R.id.btnNewTab);
         FrameLayout btnTabs = findViewById(R.id.btnTabs);
 
-        // Aktifkan penyimpanan cookie & data permanen
-        CookieManager.getInstance().setAcceptCookie(true);
-
-        // Muat tab yang tersimpan
         loadSavedTabs();
 
-        // URL Bar
         urlBar.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_GO ||
                 (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN)) {
@@ -97,7 +111,6 @@ public class MainActivity extends Activity {
             return false;
         });
 
-        // Search Bar di halaman beranda native
         homeSearchBar.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEARCH ||
                 (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN)) {
@@ -109,7 +122,6 @@ public class MainActivity extends Activity {
             return false;
         });
 
-        // Shortcuts Beranda
         findViewById(R.id.scGoogle).setOnClickListener(v -> navigateCurrentTab("https://www.google.com"));
         findViewById(R.id.scYoutube).setOnClickListener(v -> navigateCurrentTab("https://m.youtube.com"));
         findViewById(R.id.scGithub).setOnClickListener(v -> navigateCurrentTab("https://github.com"));
@@ -117,19 +129,15 @@ public class MainActivity extends Activity {
         findViewById(R.id.scReddit).setOnClickListener(v -> navigateCurrentTab("https://www.reddit.com"));
         findViewById(R.id.scX).setOnClickListener(v -> navigateCurrentTab("https://x.com"));
 
-        // Shield Toggle
         btnShield.setOnClickListener(v -> {
             shieldEnabled = !shieldEnabled;
             imgShield.setColorFilter(shieldEnabled ? Color.parseColor("#FF6B35") : Color.parseColor("#6B7280"));
             txtBlockedCount.setVisibility(shieldEnabled ? View.VISIBLE : View.GONE);
-            Toast.makeText(this, shieldEnabled ? "Kizzu Shield: AKTIF" : "Kizzu Shield: NONAKTIF", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, shieldEnabled ? "Kizzu Shield (Rust): AKTIF" : "Kizzu Shield: NONAKTIF", Toast.LENGTH_SHORT).show();
             BrowserTab tab = getCurrentTab();
-            if (tab != null && !HOME_MARKER.equals(tab.url)) {
-                tab.webView.reload();
-            }
+            if (tab != null && !HOME_MARKER.equals(tab.url)) tab.session.reload();
         });
 
-        // Menu Titik Tiga
         btnMenu.setOnClickListener(v -> {
             PopupMenu menu = new PopupMenu(this, v);
             menu.getMenu().add(0, 1, 0, "Refresh");
@@ -141,10 +149,10 @@ public class MainActivity extends Activity {
                 BrowserTab tab = getCurrentTab();
                 switch (item.getItemId()) {
                     case 1:
-                        if (tab != null && !HOME_MARKER.equals(tab.url)) tab.webView.reload();
+                        if (tab != null && !HOME_MARKER.equals(tab.url)) tab.session.reload();
                         break;
                     case 2:
-                        if (tab != null && tab.webView.canGoForward()) tab.webView.goForward();
+                        if (tab != null && tab.canGoForward) tab.session.goForward();
                         break;
                     case 3:
                         createNewTab(HOME_MARKER, true);
@@ -163,12 +171,11 @@ public class MainActivity extends Activity {
             menu.show();
         });
 
-        // Bottom Bar
         btnHome.setOnClickListener(v -> {
             BrowserTab tab = getCurrentTab();
             if (tab != null) {
                 tab.url = HOME_MARKER;
-                tab.title = "Tab Baru";
+                tab.title = "Beranda Kizzu";
                 tab.blocked.set(0);
                 showCurrentTab();
                 saveTabs();
@@ -184,74 +191,84 @@ public class MainActivity extends Activity {
         return tabs.get(currentTabIndex);
     }
 
-    private WebView createConfiguredWebView(BrowserTab tab) {
-        WebView wv = new WebView(this);
-        WebSettings s = wv.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setDatabaseEnabled(true);
-        s.setUseWideViewPort(true);
-        s.setLoadWithOverviewMode(true);
-        s.setBuiltInZoomControls(true);
-        s.setDisplayZoomControls(false);
-        s.setCacheMode(WebSettings.LOAD_DEFAULT);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true);
+    private GeckoSession createConfiguredSession(BrowserTab tab) {
+        GeckoSessionSettings settings = new GeckoSessionSettings.Builder()
+                .useTrackingProtection(true)
+                .userAgentMode(desktopMode ? GeckoSessionSettings.USER_AGENT_MODE_DESKTOP : GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
+                .build();
 
-        wv.setWebChromeClient(new WebChromeClient() {
+        GeckoSession session = new GeckoSession(settings);
+        session.open(sRuntime);
+
+        session.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
             @Override
-            public void onProgressChanged(WebView view, int newProgress) {
-                if (getCurrentTab() == tab && !HOME_MARKER.equals(tab.url)) {
-                    if (newProgress < 100) {
-                        progressBar.setVisibility(View.VISIBLE);
-                        progressBar.setProgress(newProgress);
-                    } else {
-                        progressBar.setVisibility(View.GONE);
+            public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession s, LoadRequest request) {
+                if (shieldEnabled && AdBlockEngine.isAdUrl(request.uri)) {
+                    int count = tab.blocked.incrementAndGet();
+                    if (getCurrentTab() == tab) {
+                        runOnUiThread(() -> txtBlockedCount.setText(count > 99 ? "99+" : String.valueOf(count)));
                     }
+                    return GeckoResult.fromValue(AllowOrDeny.DENY);
+                }
+                return GeckoResult.fromValue(AllowOrDeny.ALLOW);
+            }
+
+            @Override
+            public void onLocationChange(GeckoSession s, String url, List<GeckoSession.PermissionDelegate.ContentPermission> perms, Boolean hasUserGesture) {
+                if (url != null) {
+                    tab.url = url;
+                    if (getCurrentTab() == tab && !urlBar.hasFocus()) {
+                        runOnUiThread(() -> urlBar.setText(url));
+                    }
+                    saveTabs();
                 }
             }
 
             @Override
-            public void onReceivedTitle(WebView view, String title) {
+            public void onCanGoBack(GeckoSession s, boolean canGoBack) {
+                tab.canGoBack = canGoBack;
+            }
+
+            @Override
+            public void onCanGoForward(GeckoSession s, boolean canGoForward) {
+                tab.canGoForward = canGoForward;
+            }
+        });
+
+        session.setProgressDelegate(new GeckoSession.ProgressDelegate() {
+            @Override
+            public void onProgressChange(GeckoSession s, int progress) {
+                if (getCurrentTab() == tab && !HOME_MARKER.equals(tab.url)) {
+                    runOnUiThread(() -> {
+                        if (progress < 100) {
+                            progressBar.setVisibility(View.VISIBLE);
+                            progressBar.setProgress(progress);
+                        } else {
+                            progressBar.setVisibility(View.GONE);
+                        }
+                    });
+                }
+            }
+        });
+
+        session.setContentDelegate(new GeckoSession.ContentDelegate() {
+            @Override
+            public void onTitleChange(GeckoSession s, String title) {
                 if (title != null && !title.isEmpty()) {
                     tab.title = title;
                 }
             }
         });
 
-        wv.setWebViewClient(new WebViewClient() {
-            @Override
-            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                if (shieldEnabled) {
-                    String url = request.getUrl().toString();
-                    if (AdBlockEngine.isAdUrl(url)) {
-                        int count = tab.blocked.incrementAndGet();
-                        if (getCurrentTab() == tab) {
-                            runOnUiThread(() -> txtBlockedCount.setText(count > 99 ? "99+" : String.valueOf(count)));
-                        }
-                        return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
-                    }
-                }
-                return super.shouldInterceptRequest(view, request);
-            }
-
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                tab.url = url;
-                if (getCurrentTab() == tab && !urlBar.hasFocus()) {
-                    urlBar.setText(url);
-                }
-                saveTabs();
-            }
-        });
-        return wv;
+        return session;
     }
 
     private void createNewTab(String url, boolean switchTo) {
         BrowserTab tab = new BrowserTab(url, "Tab Baru", null);
-        tab.webView = createConfiguredWebView(tab);
+        tab.session = createConfiguredSession(tab);
         tabs.add(tab);
         if (!HOME_MARKER.equals(url)) {
-            tab.webView.loadUrl(url);
+            tab.session.loadUri(url);
         }
         if (switchTo) {
             currentTabIndex = tabs.size() - 1;
@@ -276,9 +293,7 @@ public class MainActivity extends Activity {
         } else {
             homePage.setVisibility(View.GONE);
             webViewContainer.setVisibility(View.VISIBLE);
-            webViewContainer.removeAllViews();
-            webViewContainer.addView(tab.webView, new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            geckoView.setSession(tab.session);
             urlBar.setText(tab.url);
         }
     }
@@ -300,7 +315,7 @@ public class MainActivity extends Activity {
         tab.url = target;
         urlBar.clearFocus();
         showCurrentTab();
-        tab.webView.loadUrl(target);
+        tab.session.loadUri(target);
         saveTabs();
     }
 
@@ -308,14 +323,14 @@ public class MainActivity extends Activity {
         if (tabs.size() <= 1) {
             BrowserTab tab = tabs.get(0);
             tab.url = HOME_MARKER;
-            tab.title = "Tab Baru";
+            tab.title = "Beranda Kizzu";
             tab.blocked.set(0);
             showCurrentTab();
             saveTabs();
             return;
         }
         BrowserTab removed = tabs.remove(index);
-        removed.webView.destroy();
+        removed.session.close();
         if (currentTabIndex >= tabs.size()) {
             currentTabIndex = tabs.size() - 1;
         }
@@ -347,13 +362,9 @@ public class MainActivity extends Activity {
     private void applyDesktopMode() {
         BrowserTab tab = getCurrentTab();
         if (tab == null) return;
-        WebSettings s = tab.webView.getSettings();
-        if (desktopMode) {
-            s.setUserAgentString("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
-        } else {
-            s.setUserAgentString(null);
-        }
-        if (!HOME_MARKER.equals(tab.url)) tab.webView.reload();
+        tab.session.getSettings().setUserAgentMode(
+                desktopMode ? GeckoSessionSettings.USER_AGENT_MODE_DESKTOP : GeckoSessionSettings.USER_AGENT_MODE_MOBILE);
+        if (!HOME_MARKER.equals(tab.url)) tab.session.reload();
     }
 
     private void updateTabCount() {
@@ -394,18 +405,17 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        CookieManager.getInstance().flush();
         saveTabs();
     }
 
     @Override
     public void onBackPressed() {
         BrowserTab tab = getCurrentTab();
-        if (tab != null && !HOME_MARKER.equals(tab.url) && tab.webView.canGoBack()) {
-            tab.webView.goBack();
+        if (tab != null && !HOME_MARKER.equals(tab.url) && tab.canGoBack) {
+            tab.session.goBack();
         } else if (tab != null && !HOME_MARKER.equals(tab.url)) {
             tab.url = HOME_MARKER;
-            tab.title = "Tab Baru";
+            tab.title = "Beranda Kizzu";
             showCurrentTab();
             saveTabs();
         } else {
