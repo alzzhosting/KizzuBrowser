@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="kz_bg">#12131A</color>
+    <color name="kz_surface">#1C1E29</color>
+    <color name="kz_pill">#262938</color>
+    <color name="kz_accent">#FF6B35</color>
+    <color name="kz_text">#F1F3F9</color>
+    <color name="kz_text_muted">#8E93A6</color>
+    <color name="kz_shield_on">#FF6B35</color>
+    <color name="kz_shield_off">#6B7280</color>
+</resources>

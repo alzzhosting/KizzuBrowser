@@ -6,9 +6,9 @@ extern "C" {
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_kizzubrowser_AdBlockEngine_isAdUrl(
+Java_com_kizzubrowser_AdBlockEngine_isAdUrlNative(
         JNIEnv* env,
-        jobject /* this */,
+        jclass /* clazz */,
         jstring url) {
     const char* nativeUrl = env->GetStringUTFChars(url, nullptr);
     if (nativeUrl == nullptr) {
