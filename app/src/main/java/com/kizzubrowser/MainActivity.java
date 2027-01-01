@@ -122,7 +122,7 @@ public class MainActivity extends Activity {
             return false;
         });
 
-        findViewById(R.id.scGoogle).setOnClickListener(v -> navigateCurrentTab("https://www.google.com"));
+        findViewById(R.id.scGoogle).setOnClickListener(v -> navigateCurrentTab("https://search.brave.com"));
         findViewById(R.id.scYoutube).setOnClickListener(v -> navigateCurrentTab("https://m.youtube.com"));
         findViewById(R.id.scGithub).setOnClickListener(v -> navigateCurrentTab("https://github.com"));
         findViewById(R.id.scWikipedia).setOnClickListener(v -> navigateCurrentTab("https://id.wikipedia.org"));
@@ -309,7 +309,7 @@ public class MainActivity extends Activity {
             if (target.contains(".") && !target.contains(" ")) {
                 target = "https://" + target;
             } else {
-                target = "https://www.google.com/search?q=" + target.replace(" ", "+");
+                target = "https://search.brave.com/search?q=" + target.replace(" ", "+");
             }
         }
         tab.url = target;

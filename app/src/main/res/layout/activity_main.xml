@@ -196,7 +196,7 @@
                         android:layout_weight="1"
                         android:background="@drawable/bg_home_card"
                         android:gravity="center"
-                        android:text="Google"
+                        android:text="Brave Search"
                         android:textColor="@color/kz_text"
                         android:textSize="13sp"
                         android:textStyle="bold" />
